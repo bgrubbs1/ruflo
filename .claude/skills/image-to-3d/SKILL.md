@@ -24,6 +24,17 @@ If the user only wants a 2D sketch, image edit, or text description, **do not** 
 
 If Blender isn't installed and the user wants Blender output, tell them and offer Fusion-only mode or stop. Don't fabricate paths.
 
+### Working directory by OS
+
+The skill writes intermediate files (analysis, renders, critique) to a work dir. Pick the right default for the host OS:
+
+| OS | Default `WORK` | Override |
+|---|---|---|
+| macOS / Linux / WSL / Git Bash | `/tmp/image-to-3d` | `IMAGE_TO_3D_WORK=...` |
+| Windows (native PowerShell) | `$env:TEMP\image-to-3d` | `$env:IMAGE_TO_3D_WORK = ...` |
+
+All paths below shown as `/tmp/image-to-3d/...` for brevity — substitute the Windows path when running natively.
+
 ## The Workflow (do not skip steps)
 
 ### Step 1 — Three-view analysis (BEFORE writing code)
@@ -67,10 +78,16 @@ Copy the matching template into the project workspace, then edit it:
 **Blender (automated):**
 
 ```bash
+# macOS / Linux / WSL / Git Bash
 bash scripts/vision_loop.sh /tmp/image-to-3d/model.py /tmp/image-to-3d/reference.png
 ```
 
-The wrapper renders four views (iso, top, front, right) to `/tmp/image-to-3d/renders/`, then you read them with the Read tool and compare against the reference using `prompts/geometry_critique.md`.
+```powershell
+# Windows native PowerShell
+pwsh -File scripts\vision_loop.ps1 -Model $env:TEMP\image-to-3d\model.py -Reference $env:TEMP\image-to-3d\reference.png
+```
+
+Both wrappers render four views (iso, top, front, right) into `<WORK>/renders/`, then you read them with the Read tool and compare against the reference using `prompts/geometry_critique.md`.
 
 Critique output is a JSON delta: `{ "issues": [...], "param_changes": { "BORE_DIAMETER": 14.2 } }`. Apply the param changes to the script via Edit, re-render. Stop when no issues remain or after 5 iterations (whichever first). Surface remaining issues to the user — don't claim success on a mismatched model.
 
@@ -115,7 +132,8 @@ Open issues: <list, or "none">
 | `prompts/geometry_critique.md` | Render-vs-reference diff prompt — drives iteration |
 | `scripts/blender_template.py` | Parametric bpy starter with named dimensions |
 | `scripts/blender_render.py` | Headless 4-view renderer invoked by Blender |
-| `scripts/vision_loop.sh` | Wrapper: runs model.py then renders, all headless |
+| `scripts/vision_loop.sh` | Bash wrapper: runs model.py then renders, all headless (macOS/Linux/WSL) |
+| `scripts/vision_loop.ps1` | PowerShell wrapper: same as above for native Windows |
 | `scripts/fusion_template.py` | Fusion 360 parametric script starter |
 
 ## Anti-patterns (do not do)
