@@ -33,28 +33,33 @@ if ($Reference -and (Test-Path $Reference)) {
     Copy-Item -Force $Reference (Join-Path $Work 'reference.png')
 }
 
-if (-not (Get-Command $BlenderBin -ErrorAction SilentlyContinue)) {
-    Write-Error "[image-to-3d] '$BlenderBin' not found on PATH. Install Blender 3.6+ or set `$env:BLENDER."
-    exit 127
-}
-
 if (-not (Test-Path $Model)) {
     Write-Error "[image-to-3d] model script not found: $Model"
     exit 2
 }
 
 $env:IMAGE_TO_3D_RENDERS = $Renders
-
-# Run model.py + blender_render.py in the same Blender instance so the rendered
-# scene is the one the model script just built.
 $renderHelper = Join-Path $ScriptDir 'blender_render.py'
+$runBpy       = Join-Path $ScriptDir 'run_bpy.py'
 
-& $BlenderBin --background `
-    --python $Model `
-    --python $renderHelper
+if (Get-Command $BlenderBin -ErrorAction SilentlyContinue) {
+    Write-Host "[image-to-3d] using Blender binary: $BlenderBin"
+    & $BlenderBin --background `
+        --python $Model `
+        --python $renderHelper
+} else {
+    & python -c "import bpy" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "[image-to-3d] no blender binary; using pip-installed bpy module"
+        & python $runBpy $Model --renderer $renderHelper
+    } else {
+        Write-Error "[image-to-3d] neither '$BlenderBin' on PATH nor pip-bpy importable. Install Blender 3.6+ or run: pip install bpy"
+        exit 127
+    }
+}
 
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "[image-to-3d] blender exited with code $LASTEXITCODE"
+    Write-Error "[image-to-3d] render exited with code $LASTEXITCODE"
     exit $LASTEXITCODE
 }
 

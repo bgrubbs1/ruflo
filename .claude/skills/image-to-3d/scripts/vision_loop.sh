@@ -28,12 +28,6 @@ if [[ -n "$REF" && -f "$REF" ]]; then
   cp -f "$REF" "$WORK/reference.png"
 fi
 
-if ! command -v "$BLENDER_BIN" >/dev/null 2>&1; then
-  echo "[image-to-3d] ERROR: '$BLENDER_BIN' not found on PATH." >&2
-  echo "             Install Blender 3.6+ or set BLENDER=/path/to/blender." >&2
-  exit 127
-fi
-
 if [[ ! -f "$MODEL" ]]; then
   echo "[image-to-3d] ERROR: model script not found: $MODEL" >&2
   exit 2
@@ -41,11 +35,21 @@ fi
 
 export IMAGE_TO_3D_RENDERS="$RENDERS"
 
-# Run model.py + blender_render.py in the same Blender instance so the rendered
-# scene is the one the model script just built.
-"$BLENDER_BIN" --background \
-  --python "$MODEL" \
-  --python "$SCRIPT_DIR/blender_render.py"
+if command -v "$BLENDER_BIN" >/dev/null 2>&1; then
+  echo "[image-to-3d] using Blender binary: $BLENDER_BIN"
+  # Run model.py + blender_render.py in the same Blender instance so the rendered
+  # scene is the one the model script just built.
+  "$BLENDER_BIN" --background \
+    --python "$MODEL" \
+    --python "$SCRIPT_DIR/blender_render.py"
+elif python3 -c "import bpy" >/dev/null 2>&1; then
+  echo "[image-to-3d] no blender binary; using pip-installed bpy module"
+  python3 "$SCRIPT_DIR/run_bpy.py" "$MODEL" --renderer "$SCRIPT_DIR/blender_render.py"
+else
+  echo "[image-to-3d] ERROR: neither '$BLENDER_BIN' on PATH nor pip-bpy importable." >&2
+  echo "             Install Blender 3.6+ OR run: pip install bpy" >&2
+  exit 127
+fi
 
 echo
 echo "[image-to-3d] renders at: $RENDERS"

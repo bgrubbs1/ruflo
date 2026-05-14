@@ -18,11 +18,14 @@ If the user only wants a 2D sketch, image edit, or text description, **do not** 
 
 ## Prerequisites
 
-- **Blender path**: Blender 3.6+ on PATH as `blender`, or known absolute path. Verify with `blender --version`.
+- **Blender** — either:
+  - Blender 3.6+ desktop app on PATH as `blender` (verify: `blender --version`), OR
+  - `pip install bpy` (Python 3.11, ~400MB wheel). The vision loop auto-detects which is available and uses bpy module mode when no binary is found. On Linux this also needs: `apt install libegl1 libxkbcommon0 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1`.
 - **Fusion 360**: Desktop app (Mac/Windows). Fusion has no headless mode — script must be run manually via `Utilities → Add-Ins → Scripts and Add-Ins → +`.
-- **Python 3.10+** for the orchestrator side (no extra deps).
+- **Python 3.10+** for the orchestrator scripts.
+- **Optional for Step 0** (catalog match): `pip install open_clip_torch torch pillow numpy`. CPU-friendly; ~3GB download for the torch wheel the first time.
 
-If Blender isn't installed and the user wants Blender output, tell them and offer Fusion-only mode or stop. Don't fabricate paths.
+If neither Blender path works and the user wants Blender output, tell them and offer Fusion-only mode or stop. Don't fabricate paths.
 
 ### Working directory by OS
 
@@ -36,6 +39,62 @@ The skill writes intermediate files (analysis, renders, critique) to a work dir.
 All paths below shown as `/tmp/image-to-3d/...` for brevity — substitute the Windows path when running natively.
 
 ## The Workflow (do not skip steps)
+
+### Step 0 — Triage with the orchestrator (saves Claude tokens)
+
+Before doing anything with vision yourself, run `scripts/process_image.py` to:
+
+1. **CLIP-match the dropped image** against a local catalog of known parts (McMaster-Carr exports, prior models, etc.). If similarity ≥ 0.85, you've already got CAD — reuse it.
+2. Optionally **scaffold a rough mesh** via Hugging Face TripoSR or Replicate Hunyuan3D, to use as a Blender reference layer for the modeling pass.
+3. Emit `/tmp/image-to-3d/context.json` so you read **one JSON file** instead of repeatedly looking at the image with vision (which burns tokens).
+
+```bash
+# minimum: just copy the image and emit context
+python scripts/process_image.py /path/to/dropped.png
+
+# with catalog match
+python scripts/process_image.py /path/to/dropped.png --catalog ~/parts-catalog
+
+# with catalog + HF scaffold
+python scripts/process_image.py /path/to/dropped.png \
+    --catalog ~/parts-catalog \
+    --scaffold hf
+```
+
+Read `context.json["decision"]` and branch:
+
+| decision | what to do |
+|---|---|
+| `reuse-cad` | Tell the user the matched part_id and similarity, point to the existing CAD file from `context.match.metadata.cad_files`. **Don't model.** Ask if they want any modifications. |
+| `scaffold-then-model` | Import `context.scaffold` into Blender as a reference object. Then proceed to Step 1 with that mesh visible alongside the original image. |
+| `model-from-scratch` | No catalog hit, no scaffold. Proceed to Step 1 normally. |
+
+#### Building the catalog (one-time, per machine)
+
+Catalog layout:
+
+```
+~/parts-catalog/
+  91290A115/
+    ref.png              # photo or screenshot of the part
+    ref_iso.png          # optional: more views
+    metadata.json        # { "name": "Socket Head Screw M4x12", "cad_files": ["91290A115.step"] }
+    91290A115.step       # the actual CAD file
+  91255A537/
+    ref.png
+    metadata.json
+    91255A537.f3d
+  ...
+```
+
+Build the OpenCLIP index once. Re-run with `--rebuild` after adding parts.
+
+```bash
+pip install open_clip_torch torch pillow numpy
+python scripts/build_catalog_index.py ~/parts-catalog
+```
+
+McMaster-Carr requires login and has ToS restrictions — populate the catalog manually from parts you've legitimately exported. Don't scrape.
 
 ### Step 1 — Three-view analysis (BEFORE writing code)
 
@@ -130,11 +189,23 @@ Open issues: <list, or "none">
 |---|---|
 | `prompts/three_view_analysis.md` | Structured analysis prompt — run before any code |
 | `prompts/geometry_critique.md` | Render-vs-reference diff prompt — drives iteration |
+| `scripts/process_image.py` | **Step 0 orchestrator**: CLIP match + optional scaffold → context.json |
+| `scripts/build_catalog_index.py` | One-time: build OpenCLIP embedding index of a parts catalog |
+| `scripts/clip_match.py` | Match a single image against the catalog index (top-K JSON) |
+| `scripts/hf_scaffold.py` | Image → rough .glb via HF Inference API (TripoSR) or Replicate (Hunyuan3D) |
 | `scripts/blender_template.py` | Parametric bpy starter with named dimensions |
 | `scripts/blender_render.py` | Headless 4-view renderer invoked by Blender |
-| `scripts/vision_loop.sh` | Bash wrapper: runs model.py then renders, all headless (macOS/Linux/WSL) |
+| `scripts/run_bpy.py` | No-binary fallback: runs model + renderer in one `python` process via pip-installed bpy |
+| `scripts/vision_loop.sh` | Bash wrapper: auto-detects `blender` binary or pip-bpy (macOS/Linux/WSL) |
 | `scripts/vision_loop.ps1` | PowerShell wrapper: same as above for native Windows |
 | `scripts/fusion_template.py` | Fusion 360 parametric script starter |
+
+## Token budget tips (saves Claude tokens, hence "doesn't burn")
+
+- **Always run Step 0 first.** A CLIP hit at sim ≥ 0.85 means zero modeling tokens.
+- After Step 0, read `context.json`, **not** the image again. Only re-look at the image if you need a feature CLIP can't capture (text, tolerances, etc).
+- Critique step renders are 1024×1024 — Read them at full size only when comparing. For routine progress checks, sample at 512×512.
+- The bpy + Fusion templates have a NAMED PARAMETER BLOCK at the top. The critique loop should produce a **JSON delta** of parameter changes, not regenerate the whole script. This keeps each iteration ~50 tokens to apply.
 
 ## Anti-patterns (do not do)
 
