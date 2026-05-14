@@ -129,6 +129,43 @@ def main():
             context["decision"] = "scaffold-then-model"
             context["notes"].append(f"Scaffold mesh at {result}")
 
+    # Step 3: emit next_action so Claude can pick up without re-reasoning
+    skill_dir = Path(__file__).resolve().parent.parent
+    analysis_prompt = skill_dir / "prompts" / "three_view_analysis.md"
+    analysis_out    = args.out / "analysis.md"
+
+    if context["decision"] == "reuse-cad":
+        match = context["match"] or {}
+        cad_files = (match.get("metadata") or {}).get("cad_files", [])
+        context["next_action"] = {
+            "step": "offer-reuse",
+            "summary": f"Matched {match.get('part_id')} at similarity {match.get('similarity')}. "
+                       f"Offer the user the existing CAD before doing any modeling.",
+            "cad_files": cad_files,
+        }
+    elif context["decision"] == "scaffold-then-model":
+        context["next_action"] = {
+            "step": "import-scaffold-then-analyze",
+            "summary": "Import scaffold into Blender as a reference layer, then run "
+                       "the three-view analysis against the original reference image.",
+            "commands": [
+                f"python {skill_dir / 'scripts' / 'bpy_import_scaffold.py'} "
+                f"{context['scaffold']} --auto-scale",
+                f"# Then perform analysis using {analysis_prompt}",
+                f"# Write the analysis output to {analysis_out}",
+            ],
+            "analysis_prompt": str(analysis_prompt),
+            "analysis_output": str(analysis_out),
+        }
+    else:  # model-from-scratch
+        context["next_action"] = {
+            "step": "analyze",
+            "summary": "No catalog hit. Run the three-view analysis against the "
+                       "reference image, then proceed to bpy/Fusion modeling.",
+            "analysis_prompt": str(analysis_prompt),
+            "analysis_output": str(analysis_out),
+        }
+
     out_ctx = args.out / "context.json"
     out_ctx.write_text(json.dumps(context, indent=2))
     print(json.dumps(context, indent=2))

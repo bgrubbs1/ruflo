@@ -61,13 +61,18 @@ python scripts/process_image.py /path/to/dropped.png \
     --scaffold hf
 ```
 
-Read `context.json["decision"]` and branch:
+Read `context.json` and follow `next_action`. The orchestrator already
+decided what to do; you just execute it.
 
-| decision | what to do |
-|---|---|
-| `reuse-cad` | Tell the user the matched part_id and similarity, point to the existing CAD file from `context.match.metadata.cad_files`. **Don't model.** Ask if they want any modifications. |
-| `scaffold-then-model` | Import `context.scaffold` into Blender as a reference object. Then proceed to Step 1 with that mesh visible alongside the original image. |
-| `model-from-scratch` | No catalog hit, no scaffold. Proceed to Step 1 normally. |
+| `decision` | `next_action.step` | what you do |
+|---|---|---|
+| `reuse-cad` | `offer-reuse` | Tell the user the matched part_id, similarity, and CAD file list from `next_action.cad_files`. **Don't model.** Ask if they want modifications. |
+| `scaffold-then-model` | `import-scaffold-then-analyze` | Run `next_action.commands[0]` (`bpy_import_scaffold.py --auto-scale`) so the scaffold appears in Blender as a wireframe reference. Then run the three-view analysis against the original image. |
+| `model-from-scratch` | `analyze` | No catalog hit. Go straight to three-view analysis, then to bpy/Fusion modeling. |
+
+In all branches the orchestrator pre-fills `next_action.analysis_prompt`
+(path to the analysis prompt to load) and `next_action.analysis_output`
+(where to write your analysis). Read those and proceed — don't re-derive.
 
 #### Building the catalog (one-time, per machine)
 
@@ -95,6 +100,16 @@ python scripts/build_catalog_index.py ~/parts-catalog
 ```
 
 McMaster-Carr requires login and has ToS restrictions — populate the catalog manually from parts you've legitimately exported. Don't scrape.
+
+If you already have a CSV inventory of parts you've exported, use the helper to materialize per-part `metadata.json` files in one shot:
+
+```bash
+# CSV columns required: part_id, name. Optional: description, cad_files (semicolon-separated), category, supplier_url, ...
+python scripts/mcmaster_metadata.py ~/parts-catalog --csv my_parts.csv
+
+# Or scan existing dirs and auto-write minimal metadata
+python scripts/mcmaster_metadata.py ~/parts-catalog --scan
+```
 
 ### Step 1 — Three-view analysis (BEFORE writing code)
 
@@ -189,10 +204,12 @@ Open issues: <list, or "none">
 |---|---|
 | `prompts/three_view_analysis.md` | Structured analysis prompt — run before any code |
 | `prompts/geometry_critique.md` | Render-vs-reference diff prompt — drives iteration |
-| `scripts/process_image.py` | **Step 0 orchestrator**: CLIP match + optional scaffold → context.json |
+| `scripts/process_image.py` | **Step 0 orchestrator**: CLIP match + optional scaffold → context.json with a populated `next_action` |
 | `scripts/build_catalog_index.py` | One-time: build OpenCLIP embedding index of a parts catalog |
 | `scripts/clip_match.py` | Match a single image against the catalog index (top-K JSON) |
+| `scripts/mcmaster_metadata.py` | Convert a parts CSV/JSON into per-part `metadata.json` files |
 | `scripts/hf_scaffold.py` | Image → rough .glb via HF Inference API (TripoSR) or Replicate (Hunyuan3D) |
+| `scripts/bpy_import_scaffold.py` | Import the scaffold mesh into Blender as a wireframe reference layer |
 | `scripts/blender_template.py` | Parametric bpy starter with named dimensions |
 | `scripts/blender_render.py` | Headless 4-view renderer invoked by Blender |
 | `scripts/run_bpy.py` | No-binary fallback: runs model + renderer in one `python` process via pip-installed bpy |
